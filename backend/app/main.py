@@ -1,10 +1,10 @@
 import hashlib
 import json
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from .ai import AGENTS, analyze_with_ollama, get_ollama_status
@@ -24,6 +24,7 @@ from .models import (
     SecurityEvent,
     Severity,
     User,
+    utcnow,
 )
 from .schemas import (
     AssetCreate,
@@ -127,7 +128,7 @@ def health(db: Session = Depends(get_db)):
         "database": "connected",
         "response_mode": settings.response_mode,
         "environment": settings.environment,
-        "synthetic_data": True,
+        "synthetic_data": settings.environment == "development",
     }
 
 
@@ -172,9 +173,20 @@ def create_asset(payload: AssetCreate, user: User = Depends(require_role("admin"
 @app.post("/api/v1/events", status_code=status.HTTP_201_CREATED)
 def ingest_event(payload: EventCreate, user: User = Depends(get_current_user),
                  db: Session = Depends(get_db)):
-    dedupe_source = f"{payload.source}|{payload.timestamp.isoformat()}|{json.dumps(payload.payload, sort_keys=True)}"
+    dedupe_source = json.dumps({
+        "organization_id": user.organization_id,
+        "source": payload.source,
+        "event_type": payload.event_type,
+        "timestamp": payload.timestamp.isoformat(),
+        "asset_id": payload.asset_id,
+        "user_identity": payload.user_identity,
+        "payload": payload.payload,
+    }, sort_keys=True, separators=(",", ":"))
     dedupe_key = hashlib.sha256(dedupe_source.encode()).hexdigest()
-    existing = db.query(SecurityEvent).filter(SecurityEvent.dedupe_key == dedupe_key).first()
+    existing = db.query(SecurityEvent).filter(
+        SecurityEvent.organization_id == user.organization_id,
+        SecurityEvent.dedupe_key == dedupe_key,
+    ).first()
     if existing:
         return {"accepted": True, "duplicate": True, "event_id": existing.id}
     if payload.asset_id:
@@ -248,6 +260,13 @@ def create_incident(payload: IncidentCreate, user: User = Depends(get_current_us
         severity = Severity(payload.severity)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid severity")
+    if payload.alert_ids:
+        owned_alerts = db.query(Alert.id).filter(
+            Alert.organization_id == user.organization_id,
+            Alert.id.in_(payload.alert_ids),
+        ).all()
+        if {row.id for row in owned_alerts} != set(payload.alert_ids):
+            raise HTTPException(status_code=404, detail="One or more alerts were not found")
     incident = Incident(
         organization_id=user.organization_id,
         title=payload.title,
@@ -297,7 +316,7 @@ def propose_action(payload: ProposalCreate, user: User = Depends(get_current_use
         explanation=payload.explanation,
         evidence=payload.evidence,
         risk_level=risk_level,
-        expires_at=datetime.utcnow() + timedelta(minutes=payload.expires_minutes),
+        expires_at=utcnow() + timedelta(minutes=payload.expires_minutes),
         proposed_by=user.id,
     )
     db.add(proposal)
@@ -318,14 +337,27 @@ def approve_action(proposal_id: str, decision: ProposalDecision,
         raise HTTPException(status_code=404, detail="Approval request not found")
     if proposal.status != ApprovalStatus.proposed:
         raise HTTPException(status_code=409, detail="Proposal is no longer pending")
-    if proposal.expires_at <= datetime.utcnow():
+    now = utcnow()
+    if proposal.expires_at <= now:
         proposal.status = ApprovalStatus.expired
         db.commit()
         raise HTTPException(status_code=410, detail="Proposal expired")
     if proposal.proposed_by == user.id:
         raise HTTPException(status_code=403, detail="The proposer cannot approve their own action")
-    proposal.status = ApprovalStatus.approved
-    proposal.approved_by = user.id
+    result = db.execute(
+        update(ResponseProposal)
+        .where(
+            ResponseProposal.id == proposal.id,
+            ResponseProposal.organization_id == user.organization_id,
+            ResponseProposal.status == ApprovalStatus.proposed,
+            ResponseProposal.expires_at > now,
+        )
+        .values(status=ApprovalStatus.approved, approved_by=user.id)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Proposal is no longer pending")
     add_audit(db, user, "approve", "response", proposal.id, "success", {"reason": decision.reason})
     db.commit()
     db.refresh(proposal)
@@ -341,9 +373,23 @@ def reject_action(proposal_id: str, decision: ProposalDecision,
         raise HTTPException(status_code=404, detail="Approval request not found")
     if proposal.status != ApprovalStatus.proposed:
         raise HTTPException(status_code=409, detail="Proposal is no longer pending")
-    proposal.status = ApprovalStatus.rejected
+    result = db.execute(
+        update(ResponseProposal)
+        .where(
+            ResponseProposal.id == proposal.id,
+            ResponseProposal.organization_id == user.organization_id,
+            ResponseProposal.status == ApprovalStatus.proposed,
+            ResponseProposal.expires_at > utcnow(),
+        )
+        .values(status=ApprovalStatus.rejected)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Proposal is no longer pending")
     add_audit(db, user, "reject", "response", proposal.id, "success", {"reason": decision.reason})
     db.commit()
+    db.refresh(proposal)
     return proposal
 
 
@@ -356,7 +402,8 @@ def execute_action(proposal_id: str,
         raise HTTPException(status_code=404, detail="Approval request not found")
     if proposal.status != ApprovalStatus.approved:
         raise HTTPException(status_code=409, detail="A pending approval is required")
-    if proposal.expires_at <= datetime.utcnow():
+    now = utcnow()
+    if proposal.expires_at <= now:
         proposal.status = ApprovalStatus.expired
         db.commit()
         raise HTTPException(status_code=410, detail="Approval expired")
@@ -370,12 +417,24 @@ def execute_action(proposal_id: str,
         "action": proposal.action,
         "target": asset.name,
         "verified": True,
-        "executed_at": datetime.utcnow().isoformat(),
+        "executed_at": now.isoformat(),
         "rollback_supported": True,
         "note": "No real-world defensive action was executed.",
     }
-    proposal.status = ApprovalStatus.executed
-    proposal.execution_result = result
+    updated = db.execute(
+        update(ResponseProposal)
+        .where(
+            ResponseProposal.id == proposal.id,
+            ResponseProposal.organization_id == user.organization_id,
+            ResponseProposal.status == ApprovalStatus.approved,
+            ResponseProposal.expires_at > now,
+        )
+        .values(status=ApprovalStatus.executed, execution_result=result)
+        .execution_options(synchronize_session=False)
+    )
+    if updated.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Approval is no longer executable")
     add_audit(db, user, "execute", "response", proposal.id, "success", result)
     db.commit()
     db.refresh(proposal)

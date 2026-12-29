@@ -1,7 +1,8 @@
-from datetime import datetime
+import json
+from datetime import datetime, timezone
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class LoginRequest(BaseModel):
@@ -40,12 +41,25 @@ class AssetResponse(BaseModel):
 
 
 class EventCreate(BaseModel):
-    source: str
-    event_type: str
+    source: str = Field(min_length=1, max_length=128)
+    event_type: str = Field(min_length=1, max_length=128)
     timestamp: datetime
-    asset_id: str | None = None
-    user_identity: str | None = None
+    asset_id: str | None = Field(default=None, max_length=64)
+    user_identity: str | None = Field(default=None, max_length=256)
     payload: dict[str, Any]
+
+    @field_validator("timestamp")
+    @classmethod
+    def require_timezone_aware_timestamp(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("timestamp must include a timezone")
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+    @model_validator(mode="after")
+    def limit_payload_size(self):
+        if len(json.dumps(self.payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > 65536:
+            raise ValueError("payload must be 64 KiB or smaller")
+        return self
 
 
 class AlertResponse(BaseModel):

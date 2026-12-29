@@ -29,6 +29,7 @@ h1,h2,h3,p { margin-top:0; }
 .topbar h1 { margin:0; font-size:21px; }
 .statusbar { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; }
 .dot { width:7px; height:7px; border-radius:50%; background:var(--green); box-shadow:0 0 12px #56d29a66; }
+.dot.error-dot { background:var(--red); box-shadow:0 0 12px #f0717866; }
 .grid { display:grid; grid-template-columns:repeat(12, minmax(0,1fr)); gap:14px; }
 .card { border:1px solid var(--line); background:var(--panel); border-radius:10px; padding:16px; }
 .span-3 { grid-column:span 3; }.span-4 { grid-column:span 4; }.span-5 { grid-column:span 5; }.span-6 { grid-column:span 6; }.span-7 { grid-column:span 7; }.span-8 { grid-column:span 8; }.span-12 { grid-column:span 12; }
