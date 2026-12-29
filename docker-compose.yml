@@ -1,0 +1,24 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    ports:
+      - "8000:8000"
+    environment:
+      ENVIRONMENT: development
+      DATABASE_URL: sqlite:////data/froge.db
+      JWT_SECRET: local-development-secret-change-me
+      RESPONSE_MODE: simulation
+      CORS_ORIGINS: "*"
+    volumes:
+      - sentinel-data:/data
+  web:
+    build:
+      context: ./frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+volumes:
+  sentinel-data:

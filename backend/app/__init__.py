@@ -1,0 +1,1 @@
+"""FROGÉ Sentinel backend."""
