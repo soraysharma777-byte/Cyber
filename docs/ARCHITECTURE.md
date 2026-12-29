@@ -1,8 +1,8 @@
-# FROGÉ Sentinel Architecture
+# FROGÉ Cyber Architecture
 
 ## System boundary
 
-FROGÉ Sentinel is the authoritative security operations system for:
+FROGÉ Cyber is the authoritative security operations system for:
 
 - organization and asset tenancy
 - identity and role checks

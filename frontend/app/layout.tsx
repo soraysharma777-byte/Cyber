@@ -3,14 +3,14 @@ import PwaInstallButton from "./pwa-install-button";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FROGÉ Sentinel",
+  title: "FROGÉ Cyber",
   description: "AI-assisted defensive security operations",
-  applicationName: "FROGÉ Sentinel",
+  applicationName: "FROGÉ Cyber",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "FROGÉ Sentinel",
+    title: "FROGÉ Cyber",
   },
   icons: {
     icon: [

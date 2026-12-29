@@ -2,14 +2,15 @@ import hashlib
 import json
 from datetime import timedelta
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .ai import AGENTS, analyze_with_ollama, get_ollama_status
+from .ai import AGENTS, AIServiceError, analyze_with_ollama, get_ollama_status
 from .config import get_settings
-from .database import Base, engine, get_db
+from .database import get_db, initialize_database
 from .detection import privilege_change_alert, repeated_failed_login_alert
 from .models import (
     Alert,
@@ -20,29 +21,37 @@ from .models import (
     DetectionRule,
     Incident,
     IncidentStatus,
+    IncidentTimelineEntry,
     ResponseProposal,
     SecurityEvent,
     Severity,
     User,
     utcnow,
 )
+from .rate_limit import LoginRateLimiter
 from .schemas import (
     AssetCreate,
+    AIAnalysisRequest,
     EventCreate,
     IncidentCreate,
+    IncidentNote,
+    IncidentUpdate,
     LoginRequest,
     ProposalCreate,
     ProposalDecision,
 )
 from .security import create_access_token, get_current_user, hash_password, require_role, verify_password
+from .risk import assess_incident_risk
 
 app = FastAPI(
-    title="FROGÉ Sentinel API",
+    title="FROGÉ Cyber API",
     version="0.1.0",
     description="Defensive cybersecurity operations API. Restricted actions are simulation-only.",
 )
 
 settings = get_settings()
+login_rate_limiter = LoginRateLimiter()
+event_rate_limiter = LoginRateLimiter(attempts=120, window_seconds=60)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins.split(","),
@@ -68,7 +77,7 @@ def add_audit(db: Session, user: User, action: str, resource_type: str, resource
 
 @app.on_event("startup")
 def startup() -> None:
-    Base.metadata.create_all(bind=engine)
+    initialize_database()
     db = next(get_db())
     try:
         if settings.environment == "development" and not db.query(User).first():
@@ -133,10 +142,14 @@ def health(db: Session = Depends(get_db)):
 
 
 @app.post("/api/v1/auth/login")
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    client_id = request.client.host if request.client else "unknown"
+    if not login_rate_limiter.try_acquire(client_id):
+        raise HTTPException(status_code=429, detail="Too many failed login attempts; try again later")
     user = db.query(User).filter(User.email == payload.email).first()
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+    login_rate_limiter.clear(client_id)
     return {"access_token": create_access_token(user), "token_type": "bearer"}
 
 
@@ -173,11 +186,16 @@ def create_asset(payload: AssetCreate, user: User = Depends(require_role("admin"
 @app.post("/api/v1/events", status_code=status.HTTP_201_CREATED)
 def ingest_event(payload: EventCreate, user: User = Depends(get_current_user),
                  db: Session = Depends(get_db)):
+    rate_key = f"{user.organization_id}:{user.id}"
+    if not event_rate_limiter.try_acquire(rate_key):
+        raise HTTPException(status_code=429, detail="Event ingestion rate limit exceeded")
+
     dedupe_source = json.dumps({
         "organization_id": user.organization_id,
         "source": payload.source,
         "event_type": payload.event_type,
         "timestamp": payload.timestamp.isoformat(),
+        "severity": payload.severity,
         "asset_id": payload.asset_id,
         "user_identity": payload.user_identity,
         "payload": payload.payload,
@@ -188,6 +206,11 @@ def ingest_event(payload: EventCreate, user: User = Depends(get_current_user),
         SecurityEvent.dedupe_key == dedupe_key,
     ).first()
     if existing:
+        add_audit(
+            db, user, "ingest_duplicate", "security_event", existing.id, "accepted",
+            {"source": payload.source, "event_type": payload.event_type},
+        )
+        db.commit()
         return {"accepted": True, "duplicate": True, "event_id": existing.id}
     if payload.asset_id:
         asset = db.get(Asset, payload.asset_id)
@@ -198,6 +221,9 @@ def ingest_event(payload: EventCreate, user: User = Depends(get_current_user),
         source=payload.source,
         event_type=payload.event_type,
         timestamp=payload.timestamp,
+        severity=payload.severity,
+        correlation_id=payload.correlation_id,
+        processing_status="processed",
         asset_id=payload.asset_id,
         user_identity=payload.user_identity,
         payload=payload.payload,
@@ -213,7 +239,22 @@ def ingest_event(payload: EventCreate, user: User = Depends(get_current_user),
             alerts.append(alert)
     add_audit(db, user, "ingest", "security_event", event.id, "success",
               {"event_type": event.event_type, "source": event.source, "alert_count": len(alerts)})
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = db.query(SecurityEvent).filter(
+            SecurityEvent.organization_id == user.organization_id,
+            SecurityEvent.dedupe_key == dedupe_key,
+        ).first()
+        if not existing:
+            raise
+        add_audit(
+            db, user, "ingest_duplicate", "security_event", existing.id, "accepted",
+            {"source": payload.source, "event_type": payload.event_type},
+        )
+        db.commit()
+        return {"accepted": True, "duplicate": True, "event_id": existing.id}
     db.refresh(event)
     return {"accepted": True, "duplicate": False, "event_id": event.id,
             "created_alert_ids": [a.id for a in alerts]}
@@ -277,10 +318,152 @@ def create_incident(payload: IncidentCreate, user: User = Depends(get_current_us
     )
     db.add(incident)
     db.flush()
+    db.add(IncidentTimelineEntry(
+        organization_id=user.organization_id,
+        incident_id=incident.id,
+        actor_id=user.id,
+        action="created",
+        details={"title": incident.title, "severity": incident.severity.value},
+    ))
     add_audit(db, user, "create", "incident", incident.id, "success", {"title": incident.title})
     db.commit()
     db.refresh(incident)
     return incident
+
+
+@app.get("/api/v1/incidents/{incident_id}")
+def get_incident(incident_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    incident = db.get(Incident, incident_id)
+    if not incident or incident.organization_id != user.organization_id:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return incident
+
+
+@app.patch("/api/v1/incidents/{incident_id}")
+def update_incident(
+    incident_id: str,
+    payload: IncidentUpdate,
+    user: User = Depends(require_role("admin", "analyst", "responder")),
+    db: Session = Depends(get_db),
+):
+    incident = db.get(Incident, incident_id)
+    if not incident or incident.organization_id != user.organization_id:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=400, detail="No incident changes were supplied")
+    if "owner_id" in changes and changes["owner_id"] is not None:
+        owner = db.get(User, changes["owner_id"])
+        if not owner or owner.organization_id != user.organization_id:
+            raise HTTPException(status_code=404, detail="Incident owner not found")
+    if "alert_ids" in changes and changes["alert_ids"] is not None:
+        owned_ids = {
+            row.id for row in db.query(Alert.id).filter(
+                Alert.organization_id == user.organization_id,
+                Alert.id.in_(changes["alert_ids"]),
+            ).all()
+        }
+        if owned_ids != set(changes["alert_ids"]):
+            raise HTTPException(status_code=404, detail="One or more alerts were not found")
+    if "evidence_ids" in changes and changes["evidence_ids"] is not None:
+        owned_ids = {
+            row.id for row in db.query(SecurityEvent.id).filter(
+                SecurityEvent.organization_id == user.organization_id,
+                SecurityEvent.id.in_(changes["evidence_ids"]),
+            ).all()
+        }
+        if owned_ids != set(changes["evidence_ids"]):
+            raise HTTPException(status_code=404, detail="One or more evidence events were not found")
+    if changes.get("severity") is not None:
+        changes["severity"] = Severity(changes["severity"])
+    if changes.get("status") is not None:
+        changes["status"] = IncidentStatus(changes["status"])
+
+    for field, value in changes.items():
+        setattr(incident, field, value)
+    incident.updated_at = utcnow()
+    db.add(IncidentTimelineEntry(
+        organization_id=user.organization_id,
+        incident_id=incident.id,
+        actor_id=user.id,
+        action="updated",
+        details={
+            key: value.value if isinstance(value, (Severity, IncidentStatus)) else value
+            for key, value in changes.items()
+        },
+    ))
+    add_audit(db, user, "update", "incident", incident.id, "success",
+              {"changed_fields": list(changes)})
+    db.commit()
+    db.refresh(incident)
+    return incident
+
+
+@app.post("/api/v1/incidents/{incident_id}/notes", status_code=status.HTTP_201_CREATED)
+def add_incident_note(
+    incident_id: str,
+    payload: IncidentNote,
+    user: User = Depends(require_role("admin", "analyst", "responder")),
+    db: Session = Depends(get_db),
+):
+    incident = db.get(Incident, incident_id)
+    if not incident or incident.organization_id != user.organization_id:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    entry = IncidentTimelineEntry(
+        organization_id=user.organization_id,
+        incident_id=incident.id,
+        actor_id=user.id,
+        action="analyst_note",
+        details={"text": payload.text},
+    )
+    db.add(entry)
+    db.flush()
+    add_audit(db, user, "note", "incident", incident.id, "success", {"timeline_entry_id": entry.id})
+    db.commit()
+    db.refresh(entry)
+    return entry
+
+
+@app.get("/api/v1/incidents/{incident_id}/timeline")
+def incident_timeline(
+    incident_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    incident = db.get(Incident, incident_id)
+    if not incident or incident.organization_id != user.organization_id:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return db.query(IncidentTimelineEntry).filter(
+        IncidentTimelineEntry.organization_id == user.organization_id,
+        IncidentTimelineEntry.incident_id == incident.id,
+    ).order_by(IncidentTimelineEntry.created_at.asc()).all()
+
+
+@app.get("/api/v1/incidents/{incident_id}/risk")
+def incident_risk(
+    incident_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    incident = db.get(Incident, incident_id)
+    if not incident or incident.organization_id != user.organization_id:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    alerts = db.query(Alert).filter(
+        Alert.organization_id == user.organization_id,
+        Alert.id.in_(incident.alert_ids),
+    ).all() if incident.alert_ids else []
+    asset_ids = {alert.asset_id for alert in alerts if alert.asset_id}
+    assets = db.query(Asset).filter(
+        Asset.organization_id == user.organization_id,
+        Asset.id.in_(asset_ids),
+    ).all() if asset_ids else []
+    assessment = assess_incident_risk(
+        incident,
+        alert_evidence=[(alert.id, alert.severity, alert.evidence) for alert in alerts],
+        asset_criticalities=[asset.criticality for asset in assets],
+    )
+    return assessment.__dict__
 
 
 @app.get("/api/v1/approvals")
@@ -308,13 +491,22 @@ def propose_action(payload: ProposalCreate, user: User = Depends(get_current_use
                        "disable_test_account", "escalate_incident", "send_authorized_notification"}
     if payload.action not in allowed_actions:
         raise HTTPException(status_code=400, detail="Action is not allowlisted")
+    event_ids = set(payload.evidence_event_ids)
+    owned_event_ids = {
+        row.id for row in db.query(SecurityEvent.id).filter(
+            SecurityEvent.organization_id == user.organization_id,
+            SecurityEvent.id.in_(event_ids),
+        ).all()
+    }
+    if owned_event_ids != event_ids:
+        raise HTTPException(status_code=404, detail="One or more evidence events were not found")
     proposal = ResponseProposal(
         organization_id=user.organization_id,
         incident_id=incident.id,
         asset_id=asset.id,
         action=payload.action,
         explanation=payload.explanation,
-        evidence=payload.evidence,
+        evidence={"event_ids": sorted(event_ids)},
         risk_level=risk_level,
         expires_at=utcnow() + timedelta(minutes=payload.expires_minutes),
         proposed_by=user.id,
@@ -402,6 +594,8 @@ def execute_action(proposal_id: str,
         raise HTTPException(status_code=404, detail="Approval request not found")
     if proposal.status != ApprovalStatus.approved:
         raise HTTPException(status_code=409, detail="A pending approval is required")
+    if proposal.approved_by == user.id:
+        raise HTTPException(status_code=403, detail="The approver cannot execute their own approval")
     now = utcnow()
     if proposal.expires_at <= now:
         proposal.status = ApprovalStatus.expired
@@ -416,9 +610,12 @@ def execute_action(proposal_id: str,
         "mode": "simulation",
         "action": proposal.action,
         "target": asset.name,
-        "verified": True,
+        "status": "simulated",
+        "verified": False,
+        "verification_status": "not_applicable_simulation",
         "executed_at": now.isoformat(),
-        "rollback_supported": True,
+        "rollback_supported": False,
+        "rollback_status": "not_implemented",
         "note": "No real-world defensive action was executed.",
     }
     updated = db.execute(
@@ -448,9 +645,12 @@ async def ai_status(user: User = Depends(get_current_user)):
         "provider": provider.configured_provider,
         "available": provider.available,
         "detail": provider.detail,
-        "endpoint": provider.endpoint,
+        "model_name": provider.model_name,
+        "model_version": provider.model_version,
+        "endpoint_host": provider.endpoint_host,
+        "trust_scope": provider.trust_scope,
         "external_fallback": False,
-        "agents": len(AGENTS),
+        "registered_agents": len(AGENTS),
     }
 
 
@@ -460,13 +660,39 @@ def ai_agents(user: User = Depends(get_current_user)):
 
 
 @app.post("/api/v1/ai/analyse")
-async def ai_analyse(payload: dict,
-                    user: User = Depends(get_current_user)):
-    evidence = payload.get("evidence", {})
-    prompt = str(payload.get("prompt", "Analyse the supplied evidence"))
-    if len(prompt) > 10000:
-        raise HTTPException(status_code=400, detail="Prompt exceeds local request limit")
-    return await analyze_with_ollama(prompt, evidence)
+async def ai_analyse(payload: AIAnalysisRequest,
+                     user: User = Depends(get_current_user),
+                     db: Session = Depends(get_db)):
+    try:
+        report = await analyze_with_ollama(payload)
+    except AIServiceError as exc:
+        add_audit(
+            db,
+            user,
+            "analyse",
+            "security_evidence",
+            "submitted-evidence",
+            "failure",
+            {"error": str(exc), "evidence_count": len(payload.evidence)},
+        )
+        db.commit()
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    add_audit(
+        db,
+        user,
+        "analyse",
+        "security_evidence",
+        "submitted-evidence",
+        "success",
+        {
+            "analysis_mode": report.analysis_mode,
+            "model_name": report.model_name,
+            "evidence_count": len(payload.evidence),
+        },
+    )
+    db.commit()
+    return report
 
 
 @app.get("/api/v1/audit")

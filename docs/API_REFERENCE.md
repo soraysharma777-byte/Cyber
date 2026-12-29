@@ -1,0 +1,71 @@
+# API Reference
+
+All API routes use the `/api/v1` prefix. Protected endpoints require
+`Authorization: Bearer <access_token>`. Request and response schemas are
+published through FastAPI OpenAPI at `/docs` in local development.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/health` | Database/API health and current mode. |
+| POST | `/auth/login` | Verify local account and issue access JWT. |
+| GET | `/auth/me` | Return current authenticated user. |
+| GET/POST | `/assets` | List tenant assets / admin-register an asset. |
+| POST/GET | `/events` | Ingest a normalized event / list tenant events. Event payload maximum: 64 KiB. Timestamp must include timezone. Event fields include severity, correlation ID, and processing status. Ingestion throttling is 120 requests/minute per user per process. |
+| GET | `/alerts` | List tenant alerts. |
+| POST | `/alerts/{id}/resolve` | Update alert status. |
+| GET/POST | `/incidents` | List / create incidents; linked alert IDs must be tenant-owned. |
+| GET/PATCH | `/incidents/{id}` | Read / update a tenant-owned incident and validate linked alerts/evidence/owner. |
+| POST | `/incidents/{id}/notes` | Add an analyst note to the incident timeline. |
+| GET | `/incidents/{id}/timeline` | Read tenant-scoped incident history. |
+| GET | `/incidents/{id}/risk` | Compute transparent ordinal triage score; not a probability. |
+| GET/POST | `/approvals` | List proposals / create an allowlisted response proposal that references one or more tenant-owned event IDs. |
+| POST | `/approvals/{id}/approve` | Approve a pending proposal as a distinct approver. |
+| POST | `/approvals/{id}/reject` | Reject a pending proposal as an approver. |
+| POST | `/approvals/{id}/execute` | Execute approved proposals in simulation mode only; execution actor must differ from approver. |
+| GET | `/ai/status` | Check configured local model runtime/model status. Requires `OLLAMA_MODEL` and a matching installed runtime model. |
+| GET | `/ai/agents` | List registered agent role definitions; not evidence they are operational. |
+| POST | `/ai/analyse` | Send evidence to configured local Ollama for structured analysis. |
+| GET | `/audit` | List tenant audit records. |
+
+## Event example
+
+```json
+{
+  "source": "synthetic-idp",
+  "event_type": "authentication.failed",
+  "timestamp": "2026-12-29T07:00:00Z",
+  "severity": "medium",
+  "correlation_id": "synthetic-correlation-01",
+  "asset_id": null,
+  "user_identity": "synthetic-user",
+  "payload": {"result": "failure"}
+}
+```
+
+## AI analysis example
+
+```json
+{
+  "prompt": "Assess this alert using only supplied evidence.",
+  "evidence": [
+    {"id": "event-123", "type": "authentication.failed", "details": {"count": 5}}
+  ]
+}
+```
+
+Responses are limited to evidence IDs supplied in the request. The local model
+must be explicitly configured; unavailable/malformed model results are reported
+as errors, not mislabeled as successful inference. If no model is configured or
+the configured model is unavailable, the report is explicitly marked
+`deterministic_fallback` and states that no AI analysis was performed. The
+deterministic fallback only lists supplied evidence IDs/types and does not
+generate a hypothesis or response recommendation.
+
+The event-ingestion envelope also accepts `severity` (`low`, `medium`, `high`,
+or `critical`) and an optional `correlation_id` (generated when omitted). The
+stored event includes `processing_status`; currently synchronous processing
+records `processed` only after detection and persistence succeed.
+
+Failed login and event ingestion requests are throttled in bounded process-local
+memory. Limits do not coordinate multiple workers and are not an enterprise
+abuse-prevention control.

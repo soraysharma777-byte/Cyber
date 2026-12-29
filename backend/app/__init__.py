@@ -1,1 +1,1 @@
-"""FROGÉ Sentinel backend."""
+"""FROGÉ Cyber backend."""

@@ -32,9 +32,14 @@ class AlertStatus(str, enum.Enum):
 
 class IncidentStatus(str, enum.Enum):
     open = "open"
+    new = "new"
     investigating = "investigating"
+    confirmed = "confirmed"
     contained = "contained"
+    monitoring = "monitoring"
     resolved = "resolved"
+    closed = "closed"
+    false_positive = "false_positive"
 
 
 class ApprovalStatus(str, enum.Enum):
@@ -79,6 +84,9 @@ class SecurityEvent(Base):
     source: Mapped[str] = mapped_column(String)
     event_type: Mapped[str] = mapped_column(String)
     timestamp: Mapped[datetime] = mapped_column(DateTime)
+    severity: Mapped[str] = mapped_column(String, default="medium")
+    correlation_id: Mapped[str] = mapped_column(String, default=uuid_text)
+    processing_status: Mapped[str] = mapped_column(String, default="processed")
     asset_id: Mapped[str | None] = mapped_column(String, ForeignKey("assets.id"), nullable=True)
     user_identity: Mapped[str | None] = mapped_column(String, nullable=True)
     payload: Mapped[dict] = mapped_column(JSON)
@@ -128,6 +136,18 @@ class Incident(Base):
     evidence_ids: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class IncidentTimelineEntry(Base):
+    __tablename__ = "incident_timeline"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=uuid_text)
+    organization_id: Mapped[str] = mapped_column(String, index=True)
+    incident_id: Mapped[str] = mapped_column(String, ForeignKey("incidents.id"), index=True)
+    actor_id: Mapped[str] = mapped_column(String)
+    action: Mapped[str] = mapped_column(String)
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class ResponseProposal(Base):
