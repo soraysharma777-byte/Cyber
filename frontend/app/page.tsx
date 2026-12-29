@@ -2,7 +2,19 @@
 
 import { useEffect, useState } from "react";
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+function getApiBase() {
+  const configured = process.env.NEXT_PUBLIC_API_URL;
+  if (configured) return configured.replace(/\/+$/, "");
+  if (typeof window === "undefined") return "http://localhost:8000";
+
+  const { hostname, protocol } = window.location;
+  if (hostname.endsWith(".app.github.dev")) {
+    return `${protocol}//${hostname.replace(/-\d+\.app\.github\.dev$/, "-8000.app.github.dev")}`;
+  }
+  return `${protocol}//${hostname}:8000`;
+}
+
+const API = getApiBase();
 
 function Login({ onLogin }: { onLogin: (token: string) => void }) {
   const [email, setEmail] = useState("analyst@froge.local");

@@ -14,12 +14,31 @@ independent security testing, operational controls, and regulatory review.
 docker compose up --build
 ```
 
+## Install on Android, Windows, or Linux from Codespaces
+
+The frontend is an installable Progressive Web App (PWA). In Codespaces, start
+the stack with `docker compose up --build`, then open the **port 3000** forwarded
+HTTPS URL. Keep port 8000 forwarded and reachable by the browser for API access.
+
+- **Android:** open the forwarded URL in Chrome, then choose **Install app** or
+  **Add to Home screen**.
+- **Windows:** open the URL in Edge or Chrome and choose **Install FROGÉ
+  Sentinel** from the browser address bar or menu.
+- **Linux:** open the URL in Chromium or Chrome and choose **Install app** from
+  the browser menu.
+
+When supported, the page also displays an **Install app** button. The PWA caches
+static shell assets only; authenticated API data and actions are never cached for
+offline use. Codespaces URLs must remain available for the installed app to
+connect to its backend. This creates a browser-installed app, not a signed APK,
+MSI, or DEB package.
+
 The development stack includes:
 
 - Next.js security operations UI
 - FastAPI API
 - SQLite for isolated local development
-- Redis and worker placeholders for durable processing
+- Redis and durable workers are not yet implemented
 - Local-only AI adapter interfaces
 
 All data created by seed scripts is synthetic demonstration data.
