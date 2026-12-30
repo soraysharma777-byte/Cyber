@@ -10,6 +10,7 @@ def repeated_failed_login_alert(db: Session, event: SecurityEvent) -> Alert | No
         return None
 
     rule = db.query(DetectionRule).filter(
+        DetectionRule.organization_id == event.organization_id,
         DetectionRule.name == "Repeated Failed Login",
         DetectionRule.enabled.is_(True),
     ).first()
@@ -69,6 +70,7 @@ def privilege_change_alert(db: Session, event: SecurityEvent) -> Alert | None:
     if event.event_type != "privilege.change":
         return None
     rule = db.query(DetectionRule).filter(
+        DetectionRule.organization_id == event.organization_id,
         DetectionRule.name == "Privileged Access Change",
         DetectionRule.enabled.is_(True),
     ).first()

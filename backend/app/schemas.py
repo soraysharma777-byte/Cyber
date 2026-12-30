@@ -156,6 +156,78 @@ class RedactionPreviewRequest(BaseModel):
     text: str = Field(min_length=1, max_length=20000)
 
 
+class DetectionRuleCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1, max_length=4000)
+    rule_type: str = Field(min_length=1, max_length=64)
+    severity: str = Field(pattern="^(low|medium|high|critical)$")
+    enabled: bool = True
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class DetectionRuleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, min_length=1, max_length=4000)
+    severity: str | None = Field(default=None, pattern="^(low|medium|high|critical)$")
+    enabled: bool | None = None
+    config: dict[str, Any] | None = None
+
+
+class AlertUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: str | None = Field(
+        default=None,
+        pattern="^(new|acknowledged|investigating|escalated|resolved|false_positive)$",
+    )
+    assigned_analyst_id: str | None = Field(default=None, max_length=64)
+    resolution_notes: str | None = Field(default=None, max_length=10000)
+
+
+class IntegrationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(min_length=1, max_length=64)
+    enabled: bool = False
+    credential_ref: str | None = Field(default=None, max_length=256)
+    capabilities: list[str] = Field(default_factory=list, max_length=30)
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class PolicyCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1, max_length=4000)
+    status: str = Field(default="draft", pattern="^(draft|active|disabled)$")
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class PolicyUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, min_length=1, max_length=4000)
+    status: str | None = Field(default=None, pattern="^(draft|active|disabled)$")
+    config: dict[str, Any] | None = None
+
+
+class VulnerabilityCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    identifier: str = Field(min_length=1, max_length=128)
+    title: str = Field(min_length=1, max_length=300)
+    severity: str = Field(pattern="^(low|medium|high|critical)$")
+    source: str = Field(min_length=1, max_length=128)
+    asset_id: str | None = Field(default=None, max_length=64)
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    remediation_notes: str = Field(default="", max_length=10000)
+
+
 class EvidenceObservation(BaseModel):
     evidence_id: str
     observation: str = Field(min_length=1, max_length=1000)

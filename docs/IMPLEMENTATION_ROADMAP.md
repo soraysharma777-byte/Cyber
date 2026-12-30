@@ -10,6 +10,7 @@ not complete merely because a UI element or type exists.
 - [x] Basic role checks and organization-scoped API queries.
 - [x] Additive versioned migration for security-event envelope fields.
 - [ ] General schema migration framework and production database operations.
+- [x] Additive migration for rule tenant, alert workflow fields, and enterprise records; general Alembic/PostgreSQL migration operations remain incomplete.
 - [ ] Enterprise identity, MFA, refresh/revocation, and durable rate limiting.
 - [ ] Complete permission matrix and endpoint coverage tests.
 
@@ -56,6 +57,7 @@ not complete merely because a UI element or type exists.
 ## Phase 7 — Enterprise modules (not implemented)
 
 - [ ] Asset ownership/authorization lifecycle and metadata.
+- [x] Asset inventory remains available with tenant scope and response authorization metadata.
 - [ ] Verified telemetry integration adapters and secret handling.
 - [ ] Vulnerability findings/import/remediation.
 - [ ] Evidence and report generation, pagination, export, and audit controls.

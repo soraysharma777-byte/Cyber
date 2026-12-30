@@ -74,6 +74,27 @@ type Record = {
   resource_type?: string;
   outcome?: string;
   created_at?: string;
+  provider?: string;
+  enabled?: boolean;
+  credential_ref?: string | null;
+  identifier?: string;
+  remediation_notes?: string;
+  first_detected?: string;
+  last_detected?: string;
+  version?: number;
+  owner_id?: string;
+  last_error?: string;
+  email?: string;
+  role?: string;
+  registered_assets?: number;
+  open_alerts?: number;
+  active_incidents?: number;
+  pending_approvals?: number;
+  database?: string;
+  event_queue?: string;
+  worker?: string;
+  ai_provider?: string;
+  response_mode?: string;
 };
 
 type AnalysisReport = {
@@ -106,6 +127,13 @@ export default function Home() {
   const [analysis, setAnalysis] = useState<AnalysisReport | null>(null);
   const [analysisError, setAnalysisError] = useState("");
   const [analysisLoading, setAnalysisLoading] = useState(false);
+  const [detections, setDetections] = useState<Record[]>([]);
+  const [integrations, setIntegrations] = useState<Record[]>([]);
+  const [policies, setPolicies] = useState<Record[]>([]);
+  const [vulnerabilities, setVulnerabilities] = useState<Record[]>([]);
+  const [team, setTeam] = useState<Record[]>([]);
+  const [reportSummary, setReportSummary] = useState<Record>({});
+  const [systemStatus, setSystemStatus] = useState<Record>({});
 
   useEffect(() => {
     const saved = localStorage.getItem("froge_token");
@@ -132,7 +160,14 @@ export default function Home() {
       get("/api/v1/audit?limit=20"),
       get("/api/v1/ai/agents"),
       get("/api/v1/ai/status"),
-    ]).then(([ev,a,b,c,d,auditLog,e,m]) => {
+      get("/api/v1/detections"),
+      get("/api/v1/integrations"),
+      get("/api/v1/policies"),
+      get("/api/v1/vulnerabilities"),
+      get("/api/v1/team"),
+      get("/api/v1/reports/summary"),
+      get("/api/v1/system/status"),
+    ]).then(([ev,a,b,c,d,auditLog,e,m,ruleList,integrationList,policyList,vulnerabilityList,teamList,reports,health]) => {
       setEvents(Array.isArray(ev) ? ev : []);
       setAlerts(Array.isArray(a) ? a : []);
       setAssets(Array.isArray(b) ? b : []);
@@ -141,6 +176,13 @@ export default function Home() {
       setAuditRecords(Array.isArray(auditLog) ? auditLog : []);
       setAgents(Array.isArray(e) ? e : []);
       setModel(m || {});
+      setDetections(Array.isArray(ruleList) ? ruleList : []);
+      setIntegrations(Array.isArray(integrationList) ? integrationList : []);
+      setPolicies(Array.isArray(policyList) ? policyList : []);
+      setVulnerabilities(Array.isArray(vulnerabilityList) ? vulnerabilityList : []);
+      setTeam(Array.isArray(teamList) ? teamList : []);
+      setReportSummary(reports || {});
+      setSystemStatus(health || {});
       setLoadError("");
     }).catch((error: unknown) => {
       setLoadError(error instanceof Error ? error.message : "Dashboard data could not be loaded.");
@@ -153,6 +195,9 @@ export default function Home() {
     ["Command Center","/"], ["Events","/#events"], ["Alerts","/#alerts"],
     ["AI Agents","/#agents"], ["Incidents","/#incidents"],
     ["Approvals","/#approvals"], ["Assets","/#assets"], ["Audit","/#audit"],
+    ["Detection","/#detection"], ["Integrations","/#integrations"],
+    ["Policies","/#policies"], ["Vulnerabilities","/#vulnerabilities"],
+    ["Team","/#team"], ["Reports","/#reports"], ["System","/#system"],
   ];
 
   async function runAnalysis() {
@@ -184,6 +229,27 @@ export default function Home() {
       setAnalysisError(error instanceof Error ? error.message : "Local analysis failed.");
     } finally {
       setAnalysisLoading(false);
+    }
+  }
+
+  async function exportAssetCsv() {
+    setLoadError("");
+    try {
+      const response = await fetch(`${API}/api/v1/reports/assets.csv`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error(`Asset export failed (${response.status}).`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "asset-inventory.csv";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Asset export failed.");
     }
   }
 
@@ -250,6 +316,13 @@ export default function Home() {
           <div className="card span-5" id="approvals"><h3>Approval center</h3><div className="list">{proposals.slice(0,6).map(p=><div className="list-row" key={p.id}><div><strong>{p.action}</strong><div className="metric-sub">{p.status}</div></div><span className={`badge badge-${p.status === "approved" ? "low" : "medium"}`}>{p.status}</span></div>)}</div>{proposals.length===0&&<p className="metric-sub">No response proposals.</p>}</div>
 
           <div className="card span-7" id="incidents"><h3>Incident queue</h3><table className="table"><thead><tr><th>Incident</th><th>Severity</th><th>Status</th></tr></thead><tbody>{incidents.slice(0,6).map(i=><tr key={i.id}><td>{i.title}</td><td><span className={`badge badge-${i.severity}`}>{i.severity}</span></td><td>{i.status}</td></tr>)}</tbody></table>{incidents.length===0&&<p className="metric-sub">No incidents have been created.</p>}</div>
+          <div className="card span-6" id="detection"><h3>Detection rules</h3><div className="list">{detections.map(rule=><div className="list-row" key={rule.id}><div><strong>{rule.name}</strong><div className="metric-sub">{rule.description}</div></div><span className={`badge ${rule.enabled ? "badge-low" : "badge-medium"}`}>{rule.enabled ? "enabled" : "disabled"}</span></div>)}</div>{detections.length===0&&<p className="metric-sub">No detection rules are registered.</p>}</div>
+          <div className="card span-6" id="integrations"><h3>Integration status</h3><div className="list">{integrations.map(integration=><div className="list-row" key={integration.id}><div><strong>{integration.provider}</strong><div className="metric-sub">{integration.last_error || "No provider verification result."}</div></div><span className={`badge ${integration.status === "configured" ? "badge-low" : "badge-medium"}`}>{integration.status}</span></div>)}</div>{integrations.length===0&&<p className="metric-sub">No integrations configured. Add provider credentials through the API before any connection is reported.</p>}</div>
+          <div className="card span-6" id="policies"><h3>Security policies</h3><div className="list">{policies.map(policy=><div className="list-row" key={policy.id}><div><strong>{policy.name}</strong><div className="metric-sub">Version {policy.version || 1}</div></div><span className={`badge ${policy.status === "active" ? "badge-low" : "badge-medium"}`}>{policy.status}</span></div>)}</div>{policies.length===0&&<p className="metric-sub">No policies have been created.</p>}</div>
+          <div className="card span-6" id="vulnerabilities"><h3>Vulnerability findings</h3><table className="table"><thead><tr><th>Finding</th><th>Severity</th><th>Status</th></tr></thead><tbody>{vulnerabilities.slice(0,8).map(vulnerability=><tr key={vulnerability.id}><td>{vulnerability.identifier}</td><td><span className={`badge badge-${vulnerability.severity}`}>{vulnerability.severity}</span></td><td>{vulnerability.status}</td></tr>)}</tbody></table>{vulnerabilities.length===0&&<p className="metric-sub">No synthetic or authorized findings have been imported.</p>}</div>
+          <div className="card span-6" id="team"><h3>Team</h3><div className="list">{team.map(member=><div className="list-row" key={member.id}><div><strong>{member.name}</strong><div className="metric-sub">{member.email}</div></div><span className="badge badge-medium">{member.role}</span></div>)}</div>{team.length===0&&<p className="metric-sub">No team members are available.</p>}</div>
+          <div className="card span-6" id="reports"><h3>Stored-data report summary</h3><div className="list"><div className="list-row"><span>Registered assets</span><strong>{reportSummary.registered_assets || 0}</strong></div><div className="list-row"><span>Open alerts</span><strong>{reportSummary.open_alerts || 0}</strong></div><div className="list-row"><span>Active incidents</span><strong>{reportSummary.active_incidents || 0}</strong></div><div className="list-row"><span>Pending approvals</span><strong>{reportSummary.pending_approvals || 0}</strong></div></div><button className="btn" onClick={() => void exportAssetCsv()} style={{marginTop:12}}>Export asset CSV</button></div>
+          <div className="card span-12" id="system"><h3>System status</h3><div className="list"><div className="list-row"><span>Database</span><strong>{systemStatus.database || "unknown"}</strong></div><div className="list-row"><span>Event queue</span><strong>{systemStatus.event_queue || "not_configured"}</strong></div><div className="list-row"><span>Worker</span><strong>{systemStatus.worker || "not_configured"}</strong></div><div className="list-row"><span>AI provider</span><strong>{systemStatus.ai_provider || "not_configured"}</strong></div><div className="list-row"><span>Response mode</span><strong>{systemStatus.response_mode || "simulation"}</strong></div></div></div>
           <div className="card span-12" id="assets"><h3>Authorized asset inventory</h3><table className="table"><thead><tr><th>Asset</th><th>Type</th><th>Criticality</th><th>Response authorization</th></tr></thead><tbody>{assets.map(a=><tr key={a.id}><td>{a.name}</td><td>{a.asset_type}</td><td>{a.criticality}</td><td><span className={`badge ${a.authorized_for_response?"badge-low":"badge-medium"}`}>{a.authorized_for_response?"authorized simulation":"not authorized"}</span></td></tr>)}</tbody></table></div>
           <div className="card span-12" id="audit"><h3>Recent audit activity</h3><table className="table"><thead><tr><th>Time</th><th>Action</th><th>Resource</th><th>Outcome</th></tr></thead><tbody>{auditRecords.slice(0,10).map(row=><tr key={row.id}><td>{row.created_at ? new Date(row.created_at).toLocaleString() : "—"}</td><td>{row.action}</td><td>{row.resource_type}</td><td>{row.outcome}</td></tr>)}</tbody></table>{auditRecords.length===0&&<p className="metric-sub">No audit events recorded.</p>}</div>
         </div>

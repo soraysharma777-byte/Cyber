@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, Enum, Float, ForeignKey, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Enum, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -24,8 +24,11 @@ class Severity(str, enum.Enum):
 
 
 class AlertStatus(str, enum.Enum):
+    new = "new"
     open = "open"
+    acknowledged = "acknowledged"
     investigating = "investigating"
+    escalated = "escalated"
     resolved = "resolved"
     false_positive = "false_positive"
 
@@ -98,6 +101,7 @@ class DetectionRule(Base):
     __tablename__ = "detection_rules"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=uuid_text)
+    organization_id: Mapped[str] = mapped_column(String, index=True, default="demo-org")
     name: Mapped[str] = mapped_column(String)
     description: Mapped[str] = mapped_column(Text)
     rule_type: Mapped[str] = mapped_column(String)
@@ -119,6 +123,8 @@ class Alert(Base):
     status: Mapped[AlertStatus] = mapped_column(Enum(AlertStatus), default=AlertStatus.open)
     asset_id: Mapped[str | None] = mapped_column(String, ForeignKey("assets.id"), nullable=True)
     evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    assigned_analyst_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    resolution_notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -181,4 +187,66 @@ class AuditLog(Base):
     resource_id: Mapped[str] = mapped_column(String)
     outcome: Mapped[str] = mapped_column(String)
     details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Integration(Base):
+    __tablename__ = "integrations"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=uuid_text)
+    organization_id: Mapped[str] = mapped_column(String, index=True)
+    provider: Mapped[str] = mapped_column(String, index=True)
+    status: Mapped[str] = mapped_column(String, default="not_connected")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    credential_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    capabilities: Mapped[list] = mapped_column(JSON, default=list)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class Policy(Base):
+    __tablename__ = "policies"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=uuid_text)
+    organization_id: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str] = mapped_column(String)
+    description: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String, default="draft")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    owner_id: Mapped[str] = mapped_column(String)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class Vulnerability(Base):
+    __tablename__ = "vulnerabilities"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=uuid_text)
+    organization_id: Mapped[str] = mapped_column(String, index=True)
+    asset_id: Mapped[str | None] = mapped_column(String, ForeignKey("assets.id"), nullable=True)
+    identifier: Mapped[str] = mapped_column(String)
+    title: Mapped[str] = mapped_column(String)
+    severity: Mapped[Severity] = mapped_column(Enum(Severity))
+    source: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String, default="open")
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    remediation_notes: Mapped[str] = mapped_column(Text, default="")
+    first_detected: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_detected: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=uuid_text)
+    organization_id: Mapped[str] = mapped_column(String, index=True)
+    recipient_id: Mapped[str] = mapped_column(String)
+    category: Mapped[str] = mapped_column(String)
+    title: Mapped[str] = mapped_column(String)
+    body: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String, default="unread")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
