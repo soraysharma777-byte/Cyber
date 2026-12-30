@@ -205,6 +205,66 @@ def test_ai_analysis_endpoint_returns_labelled_fallback_and_audit(monkeypatch):
     assert any(entry["action"] == "analyse" for entry in audit)
 
 
+def test_ai_analysis_redacts_sensitive_evidence_before_provider(monkeypatch):
+    received = {}
+
+    async def capture(request):
+        received["request"] = request
+        return ai.deterministic_fallback(request)
+
+    monkeypatch.setattr(main_module, "analyze_with_ollama", capture)
+    headers = {"Authorization": f"Bearer {login()}"}
+    response = client.post("/api/v1/ai/analyse", headers=headers, json={
+        "prompt": "Review contact analyst@example.test",
+        "evidence": [{
+            "id": "event-safe-id",
+            "type": "application.log",
+            "details": {
+                "message": (
+                    "api_key=super-secret-value; Authorization: Bearer another-secret; "
+                    "contact analyst@example.test"
+                ),
+                "nested": ["Account 1234567890123456"],
+            },
+        }],
+    })
+    assert response.status_code == 200
+    sent = received["request"].model_dump(mode="json")
+    serialized = str(sent)
+    assert "super-secret-value" not in serialized
+    assert "another-secret" not in serialized
+    assert "analyst@example.test" not in serialized
+    assert "1234567890123456" not in serialized
+    assert "event-safe-id" in serialized
+    assert "[REDACTED]" in serialized
+    audit = client.get("/api/v1/audit", headers=headers).json()
+    analysis_audit = next(entry for entry in audit if entry["action"] == "analyse")
+    assert analysis_audit["details"]["redaction_counts"] == {
+        "credential": 2,
+        "email": 2,
+        "financial_identifier": 1,
+    }
+
+
+def test_privacy_redaction_preview_masks_secrets_and_audits_counts():
+    headers = {"Authorization": f"Bearer {login()}"}
+    response = client.post("/api/v1/privacy/redact", headers=headers, json={
+        "text": "password=hunter2 user analyst@example.test phone +1 415-555-2671",
+    })
+    assert response.status_code == 200
+    assert "hunter2" not in response.json()["redacted_text"]
+    assert "analyst@example.test" not in response.json()["redacted_text"]
+    assert "415-555-2671" not in response.json()["redacted_text"]
+    assert response.json()["redaction_counts"] == {
+        "credential": 1,
+        "email": 1,
+        "phone": 1,
+    }
+    audit = client.get("/api/v1/audit", headers=headers).json()
+    redaction_audit = next(entry for entry in audit if entry["action"] == "preview_redaction")
+    assert "hunter2" not in str(redaction_audit)
+
+
 def test_event_deduplication_is_organization_scoped():
     db = SessionLocal()
     try:

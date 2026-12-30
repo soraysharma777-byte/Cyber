@@ -55,6 +55,24 @@ def test_public_model_endpoint_requires_explicit_trust():
         )
 
 
+def test_production_mode_fails_closed_until_release_gates_are_complete():
+    with pytest.raises(ValidationError, match="Production mode is disabled"):
+        Settings(
+            environment="production",
+            jwt_secret="a" * 64,
+            database_url="postgresql://service:password@db.example.invalid/froge",
+            cors_origins="https://console.example.invalid",
+        )
+
+
+def test_known_local_jwt_secrets_are_rejected_outside_development():
+    with pytest.raises(ValidationError, match="JWT_SECRET"):
+        Settings(
+            environment="staging",
+            jwt_secret="local-development-secret-change-me",
+        )
+
+
 @pytest.mark.asyncio
 async def test_unconfigured_model_returns_explicit_non_ai_fallback(monkeypatch):
     monkeypatch.setattr(ai, "get_settings", lambda: SimpleNamespace(

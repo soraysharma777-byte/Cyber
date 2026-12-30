@@ -48,6 +48,10 @@
   structured output and rejects evidence references not present in the request.
 - Public Ollama endpoints require explicit `OLLAMA_ALLOW_REMOTE=true`
   configuration and are identified as explicitly trusted remote in status.
+- Prompt and evidence strings pass through a bounded pattern-based redactor
+  before model analysis. Audit records retain redaction category counts, not
+  submitted values. Pattern matching is not a substitute for organization
+  policy, testing, or review of the configured model endpoint's trust boundary.
 - Prompts explicitly frame supplied logs as untrusted data. Structured model
   output is parsed and validated; evidence references outside the supplied
   evidence set are rejected.

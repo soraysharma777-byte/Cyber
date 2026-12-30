@@ -24,7 +24,8 @@ published through FastAPI OpenAPI at `/docs` in local development.
 | POST | `/approvals/{id}/execute` | Execute approved proposals in simulation mode only; execution actor must differ from approver. |
 | GET | `/ai/status` | Check configured local model runtime/model status. Requires `OLLAMA_MODEL` and a matching installed runtime model. |
 | GET | `/ai/agents` | List registered agent role definitions; not evidence they are operational. |
-| POST | `/ai/analyse` | Send evidence to configured local Ollama for structured analysis. |
+| POST | `/ai/analyse` | Redact common credentials and identifiers in prompts/evidence before configured local Ollama structured analysis; original evidence is not modified in storage. |
+| POST | `/privacy/redact` | Preview masking of common credential, email, phone, and financial-identifier patterns. Requires authentication; audit stores category counts only, not submitted text. |
 | GET | `/audit` | List tenant audit records. |
 
 ## Event example
@@ -60,6 +61,13 @@ the configured model is unavailable, the report is explicitly marked
 `deterministic_fallback` and states that no AI analysis was performed. The
 deterministic fallback only lists supplied evidence IDs/types and does not
 generate a hypothesis or response recommendation.
+
+The AI-analysis request path masks common credential-like strings, email
+addresses, phone numbers, and long financial-identifier digit sequences before
+passing text to the configured model adapter. Redaction is pattern-based and
+may miss or over-redact content; validate policies against authorized data
+before use. There is no external AI provider adapter or configurable redaction
+policy in this implementation.
 
 The event-ingestion envelope also accepts `severity` (`low`, `medium`, `high`,
 or `critical`) and an optional `correlation_id` (generated when omitted). The

@@ -29,6 +29,7 @@ from .models import (
     utcnow,
 )
 from .rate_limit import LoginRateLimiter
+from .privacy import redact_text, redact_value
 from .schemas import (
     AssetCreate,
     AIAnalysisRequest,
@@ -39,6 +40,7 @@ from .schemas import (
     LoginRequest,
     ProposalCreate,
     ProposalDecision,
+    RedactionPreviewRequest,
 )
 from .security import create_access_token, get_current_user, hash_password, require_role, verify_password
 from .risk import assess_incident_risk
@@ -659,12 +661,44 @@ def ai_agents(user: User = Depends(get_current_user)):
     return AGENTS
 
 
+@app.post("/api/v1/privacy/redact")
+def preview_redaction(
+    payload: RedactionPreviewRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    redacted_text, categories = redact_text(payload.text)
+    add_audit(
+        db,
+        user,
+        "preview_redaction",
+        "privacy",
+        "text-preview",
+        "success",
+        {"redaction_counts": categories},
+    )
+    db.commit()
+    return {"redacted_text": redacted_text, "redaction_counts": categories}
+
+
 @app.post("/api/v1/ai/analyse")
 async def ai_analyse(payload: AIAnalysisRequest,
                      user: User = Depends(get_current_user),
                      db: Session = Depends(get_db)):
+    redacted_evidence, redaction_counts = redact_value(
+        [item.model_dump(mode="json") for item in payload.evidence]
+    )
+    redacted_prompt, prompt_counts = redact_text(payload.prompt)
+    redaction_counts.update({
+        key: redaction_counts.get(key, 0) + count
+        for key, count in prompt_counts.items()
+    })
+    sanitized_payload = AIAnalysisRequest(
+        prompt=redacted_prompt,
+        evidence=redacted_evidence,
+    )
     try:
-        report = await analyze_with_ollama(payload)
+        report = await analyze_with_ollama(sanitized_payload)
     except AIServiceError as exc:
         add_audit(
             db,
@@ -673,7 +707,11 @@ async def ai_analyse(payload: AIAnalysisRequest,
             "security_evidence",
             "submitted-evidence",
             "failure",
-            {"error": str(exc), "evidence_count": len(payload.evidence)},
+            {
+                "error": str(exc),
+                "evidence_count": len(payload.evidence),
+                "redaction_counts": redaction_counts,
+            },
         )
         db.commit()
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -689,6 +727,7 @@ async def ai_analyse(payload: AIAnalysisRequest,
             "analysis_mode": report.analysis_mode,
             "model_name": report.model_name,
             "evidence_count": len(payload.evidence),
+            "redaction_counts": redaction_counts,
         },
     )
     db.commit()

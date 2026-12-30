@@ -30,6 +30,8 @@ not complete merely because a UI element or type exists.
 - [ ] Model selection/evaluation, resource metrics, prompt-injection evaluation, and broader adapter test matrix.
 - [ ] llama.cpp, vLLM, Transformers and custom-local adapters.
 - [ ] Durable, access-controlled model provenance.
+- [x] Pattern-based backend redaction of common credentials and identifiers before model analysis, with audited category counts.
+- [ ] Organization-configurable redaction policies, policy evaluation, and external-provider data-egress controls.
 
 ## Phase 4 — Multi-agent system (not implemented)
 
@@ -58,6 +60,7 @@ not complete merely because a UI element or type exists.
 - [ ] Vulnerability findings/import/remediation.
 - [ ] Evidence and report generation, pagination, export, and audit controls.
 - [ ] User/role management and compliance evidence mapping.
+- [ ] Integration/agent adapters, privacy policy management, notifications, and reporting modules.
 
 ## Phase 8 — Quality and release (partial)
 
