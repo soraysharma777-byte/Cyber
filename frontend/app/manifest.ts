@@ -3,7 +3,7 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",
-    name: "FROGÉ Sentinel",
+    name: "FROGÉ Cyber",
     short_name: "FROGÉ",
     description: "AI-assisted defensive security operations",
     start_url: "/",

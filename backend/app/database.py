@@ -2,6 +2,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import get_settings
+from .migrations import migrate_schema
 
 
 settings = get_settings()
@@ -12,6 +13,11 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 class Base(DeclarativeBase):
     pass
+
+
+def initialize_database() -> None:
+    Base.metadata.create_all(bind=engine)
+    migrate_schema(engine)
 
 
 def get_db():

@@ -11,6 +11,12 @@ services:
       JWT_SECRET: local-development-secret-change-me
       RESPONSE_MODE: simulation
       CORS_ORIGINS: "*"
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-60}
+      OLLAMA_ALLOW_REMOTE: ${OLLAMA_ALLOW_REMOTE:-false}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - sentinel-data:/data
   web:

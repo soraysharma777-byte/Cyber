@@ -16,6 +16,12 @@ gates below require implementation and evidence before a production release.
 - API records are organization-scoped; event deduplication includes the
   organization boundary.
 - Event timestamps must be timezone-aware and event payloads are size-limited.
+- Ingestion records severity, correlation ID, and synchronous processing state;
+  login and event request limits are bounded but process-local.
+- Ollama analysis is available only with an explicitly configured, verified
+  local model and validates structured output/evidence references.
+- Incident records support tenant-scoped updates, notes, timeline entries,
+  linked alert/evidence validation, and transparent ordinal risk scores.
 - Approval state changes use conditional database updates to prevent replayed
   or concurrent simulated execution.
 - Response actions remain allowlisted and simulation-only.
