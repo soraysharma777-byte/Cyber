@@ -25,9 +25,19 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_production_secret(self):
         if self.environment != "development" and (
-            self.jwt_secret == "change-me-in-local-development-only" or len(self.jwt_secret) < 32
+            self.jwt_secret in {
+                "change-me-in-local-development-only",
+                "local-development-secret-change-me",
+            }
+            or len(self.jwt_secret) < 32
         ):
             raise ValueError("JWT_SECRET must be set to at least 32 characters outside development")
+        if self.environment == "production":
+            raise ValueError(
+                "Production mode is disabled: database migrations, enterprise identity, "
+                "distributed rate limits, operational controls, and independent security "
+                "review are not complete."
+            )
         endpoint = urlparse(self.ollama_url)
         if (
             endpoint.scheme not in {"http", "https"}

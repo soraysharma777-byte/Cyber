@@ -2,6 +2,8 @@
 
 - Not production-ready, not certified, and not authorized for banking/customer
   data or production infrastructure.
+- `ENVIRONMENT=production` is intentionally rejected at startup until release
+  gates are implemented and independently reviewed.
 - SQLite development default; only a small additive event-envelope migration is
   included. No general migration framework or validated backup restore.
 - Authentication lacks MFA, SSO, refresh, token revocation, and durable
@@ -16,6 +18,10 @@
   Its output still requires analyst review and is not a calibrated risk
   probability. No llama.cpp, vLLM, Transformers, or custom adapter implementation
   is currently available.
+- AI prompt/evidence text is passed through pattern-based redaction for common
+  credentials, emails, phone numbers, and long digit identifiers. This is not a
+  configurable DLP policy and can miss or over-redact data; no external AI
+  provider is implemented.
 - Login and event rate limits are process-local only; multi-worker deployments
   require shared rate limiting.
 - Agent catalog entries are descriptions, not task-executing specialist agents.

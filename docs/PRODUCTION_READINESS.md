@@ -13,6 +13,8 @@ gates below require implementation and evidence before a production release.
 - Development accounts and synthetic seed records are created only when
   `ENVIRONMENT=development`.
 - Non-development configurations require a JWT secret of at least 32 characters.
+- `ENVIRONMENT=production` is explicitly rejected at configuration time until
+  the production release gates below are complete.
 - API records are organization-scoped; event deduplication includes the
   organization boundary.
 - Event timestamps must be timezone-aware and event payloads are size-limited.

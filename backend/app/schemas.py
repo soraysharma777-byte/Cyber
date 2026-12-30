@@ -150,6 +150,12 @@ class AIAnalysisRequest(BaseModel):
         return self
 
 
+class RedactionPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1, max_length=20000)
+
+
 class EvidenceObservation(BaseModel):
     evidence_id: str
     observation: str = Field(min_length=1, max_length=1000)

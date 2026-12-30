@@ -5,6 +5,9 @@
 The provided Docker setup is for isolated local development only. It uses
 synthetic demo accounts/data and SQLite. It is not a supported production,
 banking, or regulated deployment configuration.
+Setting `ENVIRONMENT=production` currently causes the backend to fail startup
+intentionally; this is a safety gate, not evidence that the release blockers
+have been resolved.
 
 ## Local container behavior
 
