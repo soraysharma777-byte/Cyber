@@ -27,6 +27,18 @@ published through FastAPI OpenAPI at `/docs` in local development.
 | POST | `/ai/analyse` | Redact common credentials and identifiers in prompts/evidence before configured local Ollama structured analysis; original evidence is not modified in storage. |
 | POST | `/privacy/redact` | Preview masking of common credential, email, phone, and financial-identifier patterns. Requires authentication; audit stores category counts only, not submitted text. |
 | GET | `/audit` | List tenant audit records. |
+| GET/POST/PATCH | `/detections` | List tenant detection rules / create or update rules. |
+| PATCH | `/alerts/{id}` | Update alert workflow status, analyst assignment, or resolution notes. |
+| GET/POST | `/integrations` | List or configure integration records; provider credentials remain backend-referenced and live connectivity is not assumed. |
+| POST | `/integrations/{id}/test` | Report truthful configuration status; no fabricated provider connection is accepted. |
+| GET/POST/PATCH | `/policies` | List, create, and version policy records. |
+| GET/POST | `/vulnerabilities` | Import/list authorized or synthetic vulnerability findings. |
+| GET | `/team` | List organization members and roles. |
+| GET | `/notifications` | List the current user's notifications. |
+| POST | `/notifications/{id}/read` | Mark a tenant-owned notification read. |
+| GET | `/reports/summary` | Generate an aggregate summary from stored records. |
+| GET | `/reports/assets.csv` | Download the tenant asset inventory as CSV. |
+| GET | `/system/status` | Report database, integration, queue, worker, AI and response-mode status. |
 
 ## Event example
 

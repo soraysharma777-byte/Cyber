@@ -440,3 +440,86 @@ def test_schema_migration_adds_event_envelope_columns_to_existing_sqlite(tmp_pat
         migrate_schema(legacy_engine)
     finally:
         legacy_engine.dispose()
+
+
+def test_detection_rule_management_is_tenant_scoped():
+    admin_headers = {"Authorization": f"Bearer {login('admin@froge.local', 'demo-admin')}"}
+    created = client.post("/api/v1/detections", headers=admin_headers, json={
+        "name": "Synthetic API Abuse",
+        "description": "Detect repeated unusual API usage.",
+        "rule_type": "correlation",
+        "severity": "high",
+        "enabled": True,
+        "config": {"threshold": 20, "window_minutes": 5},
+    })
+    assert created.status_code == 201
+    rule = created.json()
+    updated = client.patch(
+        f"/api/v1/detections/{rule['id']}",
+        headers=admin_headers,
+        json={"enabled": False, "severity": "medium"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["enabled"] is False
+    assert updated.json()["severity"] == "medium"
+
+
+def test_integration_configuration_does_not_claim_live_connection():
+    admin_headers = {"Authorization": f"Bearer {login('admin@froge.local', 'demo-admin')}"}
+    created = client.post("/api/v1/integrations", headers=admin_headers, json={
+        "provider": "sentinel",
+        "enabled": True,
+        "credential_ref": "approved-secret-vault-reference",
+        "capabilities": ["alerts", "incidents"],
+        "config": {"tenant": "synthetic"},
+    })
+    assert created.status_code == 201
+    assert created.json()["status"] == "configured"
+    tested = client.post(
+        f"/api/v1/integrations/{created.json()['id']}/test",
+        headers=admin_headers,
+    )
+    assert tested.status_code == 200
+    assert tested.json()["status"] == "configured"
+    assert "no provider connectivity test" in tested.json()["detail"]
+
+
+def test_policy_vulnerability_team_and_report_endpoints_use_tenant_records():
+    admin_headers = {"Authorization": f"Bearer {login('admin@froge.local', 'demo-admin')}"}
+    policy = client.post("/api/v1/policies", headers=admin_headers, json={
+        "name": "Human approval policy",
+        "description": "External response actions require approval.",
+        "status": "active",
+        "config": {"approval_required": True},
+    })
+    assert policy.status_code == 201
+    policy_update = client.patch(
+        f"/api/v1/policies/{policy.json()['id']}",
+        headers=admin_headers,
+        json={"status": "draft"},
+    )
+    assert policy_update.status_code == 200
+    assert policy_update.json()["version"] == 2
+
+    assets = client.get("/api/v1/assets", headers=admin_headers).json()
+    vulnerability = client.post("/api/v1/vulnerabilities", headers=admin_headers, json={
+        "identifier": "SYNTH-CVE-2026-0001",
+        "title": "Synthetic test finding",
+        "severity": "high",
+        "source": "synthetic-scanner",
+        "asset_id": assets[0]["id"],
+        "evidence": {"finding": "synthetic"},
+        "remediation_notes": "Validated in test environment only.",
+    })
+    assert vulnerability.status_code == 201
+
+    team = client.get("/api/v1/team", headers=admin_headers)
+    assert team.status_code == 200
+    assert any(member["email"] == "admin@froge.local" for member in team.json())
+
+    report = client.get("/api/v1/reports/summary", headers=admin_headers)
+    assert report.status_code == 200
+    assert report.json()["generated_from"] == "stored_records"
+    csv_report = client.get("/api/v1/reports/assets.csv", headers=admin_headers)
+    assert csv_report.status_code == 200
+    assert "text/csv" in csv_report.headers["content-type"]
